@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Smart Image Resizer - 스마트 사진 편집 & 리사이저</title>
 
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="logo.png">
+
   <!-- Open Graph & SEO Meta Tags (GitHub Pages & SNS 공유 최적화) -->
   <meta name="description" content="인스타그램, 유튜브, 쇼츠 등 원하는 비율로 사진을 완벽하게 맞추는 스마트 웹 리사이저. 여백 패딩 및 크롭 지원, 클립보드 붙여넣기, 일괄 ZIP 다운로드.">
   <meta property="og:title" content="Smart Image Resizer - 스마트 사진 편집 & 비율 맞춤기">
@@ -23,21 +26,29 @@
 
   <!-- ==========================================
        1. Top Header Bar (요구사항 1, 2)
-       - 좌측: logo.png (클릭 시 https://nanalab.kr)
+       - 좌측: logo.png (클릭 시 https://컴수리샵.com)
        - 우측: Smart Image Resizer
        ========================================== -->
   <header class="app-header">
     <div class="header-left">
-      <a href="https://nanalab.kr" target="_blank" rel="noopener" class="logo-link" title="nanalab.kr 공식 사이트로 이동">
-        <img src="logo.png" alt="Nana Lab Logo" class="header-logo">
+      <a href="https://컴수리샵.com" target="_blank" rel="noopener noreferrer" class="logo-link" title="컴수리샵.com 공식 사이트로 이동">
+        <img src="logo.png" alt="컴수리샵 로고" class="header-logo">
+        <span class="logo-text">컴수리샵.com</span>
       </a>
     </div>
     <div class="header-right">
+      <!-- 개인 AI 키 .env 파일 적용 버튼 (선택 기능) -->
+      <input type="file" id="envFileInput" style="display: none;">
+      <button type="button" class="btn-env-header" id="headerEnvBtn" title="개인 AI API 키(.env) 적용 및 관리">
+        <i class="fa-solid fa-key"></i>
+        <span id="headerEnvLabel">.env 적용</span>
+      </button>
+
       <h1 class="app-title">
         <i class="fa-solid fa-crop-simple" style="color: #6366f1;"></i>
         <span>Smart Image Resizer</span>
       </h1>
-      <span class="app-badge">v1.0</span>
+      <span class="app-badge">v1.1</span>
     </div>
   </header>
 
@@ -472,10 +483,253 @@
       </div>
       <div class="modal-footer">
         <span class="modal-hint"><i class="fa-solid fa-info-circle"></i> ESC 키나 바깥 영역을 클릭하면 닫힙니다.</span>
-        <button type="button" class="btn-modal-download" id="modalDownloadBtn">
-          <i class="fa-solid fa-download"></i>
-          <span>이 사진 다운로드</span>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn-modal-bg-remove" id="modalOpenBgStudioBtn">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+            <span>배경 지우기</span>
+          </button>
+          <button type="button" class="btn-modal-download" id="modalDownloadBtn">
+            <i class="fa-solid fa-download"></i>
+            <span>이 사진 다운로드</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       .env 파일 적용 & 개인 AI 키 관리 모달
+       ========================================== -->
+  <div id="envModal" class="preview-modal" role="dialog" aria-modal="true" aria-label=".env API 키 설정">
+    <div class="modal-backdrop" id="envModalBackdrop"></div>
+    <div class="modal-card env-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <i class="fa-solid fa-key" style="color: #6366f1;"></i>
+          <h3 class="modal-file-name">개인 AI 키 (.env) 적용</h3>
+          <span class="modal-badge" id="envStatusBadge">미연결 (무료 컬러키 모드)</span>
+        </div>
+        <button type="button" class="btn-modal-close" id="envModalCloseBtn" aria-label="닫기">
+          <i class="fa-solid fa-xmark"></i>
         </button>
+      </div>
+
+      <div class="env-modal-body">
+        <div class="env-security-banner">
+          <i class="fa-solid fa-shield-halved"></i>
+          <div>
+            <strong>100% 브라우저 메모리 전용 안전 보관</strong>
+            <p>선택한 <code>.env</code> 파일은 현재 탭의 메모리에서만 읽히며, 서버나 깃허브에 절대 저장·전송되지 않습니다. 새로고침 시 자동으로 초기화됩니다.</p>
+          </div>
+        </div>
+
+        <div class="env-current-box" id="envCurrentBox">
+          <span class="env-current-label">현재 적용 상태</span>
+          <div class="env-current-value" id="envCurrentStatusText">적용된 .env 파일이 없습니다. (AI 없이 마술봉/컬러키로 무료 사용 가능)</div>
+          <div class="env-provider-select-wrap" id="envProviderSelectWrap" style="display: none;">
+            <label for="envProviderSelect">사용할 AI 서비스 선택:</label>
+            <select id="envProviderSelect" class="env-provider-select"></select>
+          </div>
+        </div>
+
+        <div class="env-format-box">
+          <div class="env-format-header">
+            <span><i class="fa-solid fa-file-code"></i> 지원하는 <code>.env</code> 키 (어떤 키든 자동 인식!)</span>
+            <button type="button" class="btn-env-sample" id="btnDownloadEnvSample">
+              <i class="fa-solid fa-download"></i> .env 예시 파일 받기
+            </button>
+          </div>
+          <pre class="env-code-preview"># 보유하신 키 중 아무거나 1개 이상 입력하면 자동 감지됩니다
+GEMINI_API_KEY=AIza...        # Google AI Studio (Gemini) 키
+# GOOGLE_API_KEY=AIza...      # Google API 키 (변수명 자유)
+# REMOVE_BG_API_KEY=...       # remove.bg 전용 키
+# PHOTOROOM_API_KEY=...       # PhotoRoom 전용 키
+# CLIPDROP_API_KEY=...        # Clipdrop 전용 키
+# OPENAI_API_KEY=sk-...       # OpenAI 키 (CORS 시 OPENAI_BASE_URL 필요)</pre>
+        </div>
+
+        <div class="env-action-row">
+          <button type="button" class="btn-env-upload-primary" id="btnTriggerEnvUpload">
+            <i class="fa-solid fa-folder-open"></i>
+            <span>.env 파일 선택하여 적용하기</span>
+          </button>
+          <button type="button" class="btn-env-clear" id="btnClearEnvKey" style="display: none;">
+            <i class="fa-solid fa-trash-can"></i>
+            <span>키 해제</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       배경 삭제 스튜디오 모달 (포토샵 마술봉 + 프리미어 컬러키 + .env AI 연동)
+       ========================================== -->
+  <div id="bgStudioModal" class="preview-modal" role="dialog" aria-modal="true" aria-label="배경 삭제 스튜디오">
+    <div class="modal-backdrop" id="bgStudioBackdrop"></div>
+    <div class="modal-card bg-studio-card">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <i class="fa-solid fa-wand-magic-sparkles" style="color: #8b5cf6;"></i>
+          <h3 class="modal-file-name" id="bgStudioFileName">배경 삭제 스튜디오</h3>
+          <span class="modal-badge" id="bgStudioResBadge">0 × 0 px</span>
+        </div>
+        <button type="button" class="btn-modal-close" id="bgStudioCloseBtn" aria-label="닫기">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="bg-studio-layout">
+        <!-- 좌측: 인터랙티브 캔버스 스테이지 -->
+        <div class="bg-stage-side">
+          <div class="bg-stage-toolbar">
+            <div class="bg-preview-modes">
+              <span class="toolbar-mini-label">배경 확인:</span>
+              <button type="button" class="bg-bg-chip active" data-bg="checker" title="투명 체커보드" style="background: repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%) 50% / 10px 10px;"></button>
+              <button type="button" class="bg-bg-chip" data-bg="dark" title="검은 배경에서 테두리 확인" style="background: #0f172a;"></button>
+              <button type="button" class="bg-bg-chip" data-bg="white" title="흰 배경에서 확인" style="background: #ffffff; border: 1px solid #cbd5e1;"></button>
+              <button type="button" class="bg-bg-chip" data-bg="green" title="크로마키 초록 배경에서 확인" style="background: #10b981;"></button>
+            </div>
+
+            <div class="bg-stage-history-btns">
+              <button type="button" class="btn-studio-mini" id="bgCompareBtn" title="누르고 있으면 원본 표시">
+                <i class="fa-regular fa-eye"></i> <span>원본 비교</span>
+              </button>
+              <button type="button" class="btn-studio-mini" id="bgUndoBtn" disabled title="실행 취소 (Ctrl+Z)">
+                <i class="fa-solid fa-rotate-left"></i> <span>실행 취소</span>
+              </button>
+              <button type="button" class="btn-studio-mini danger" id="bgResetBtn" title="모든 배경 제거 작업 초기화">
+                <i class="fa-solid fa-arrows-rotate"></i> <span>초기화</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-canvas-viewport bg-mode-checker" id="bgCanvasViewport">
+            <canvas id="bgStudioCanvas"></canvas>
+            <div class="bg-canvas-loading" id="bgCanvasLoading" style="display: none;">
+              <i class="fa-solid fa-spinner fa-spin"></i>
+              <span id="bgCanvasLoadingText">처리 중...</span>
+            </div>
+          </div>
+
+          <div class="bg-canvas-hint-bar" id="bgCanvasHintBar">
+            <i class="fa-solid fa-eye-dropper" style="color: #6366f1;"></i>
+            <span id="bgHintText">이미지에서 지우고 싶은 배경 색상을 마우스로 클릭하세요!</span>
+          </div>
+        </div>
+
+        <!-- 우측: 도구 & 슬라이더 패널 -->
+        <div class="bg-tools-side">
+          <!-- 1) 도구 선택 (4가지 무AI 정밀 도구) -->
+          <div class="bg-tool-section">
+            <span class="bg-section-title"><i class="fa-solid fa-toolbox"></i> 제거 도구 선택 (AI 없이 즉시 처리)</span>
+            <div class="bg-tool-grid">
+              <button type="button" class="bg-tool-btn active" data-tool="wand" title="클릭한 위치와 이어진 배경만 지웁니다 (포토샵 마술봉)">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                <strong>마술봉</strong>
+                <small>인접 영역만</small>
+              </button>
+              <button type="button" class="bg-tool-btn" data-tool="colorkey" title="이미지 전체에서 같은 색을 한꺼번에 지웁니다 (프리미어 컬러키)">
+                <i class="fa-solid fa-eye-dropper"></i>
+                <strong>컬러키</strong>
+                <small>전체 동일색</small>
+              </button>
+              <button type="button" class="bg-tool-btn" data-tool="erase" title="남은 잡티를 마우스로 직접 문질러 지웁니다">
+                <i class="fa-solid fa-eraser"></i>
+                <strong>지우개</strong>
+                <small>수동 지우기</small>
+              </button>
+              <button type="button" class="bg-tool-btn" data-tool="restore" title="지워진 부분을 마우스로 문질러 원본 복원합니다">
+                <i class="fa-solid fa-paintbrush"></i>
+                <strong>복원</strong>
+                <small>원본 되살리기</small>
+              </button>
+            </div>
+          </div>
+
+          <!-- 2) 선택 색상 & 원클릭 모서리 자동 지우기 -->
+          <div class="bg-tool-section">
+            <div class="bg-picked-row">
+              <div class="bg-picked-info">
+                <span class="bg-picked-swatch" id="bgPickedSwatch"></span>
+                <div>
+                  <span class="bg-picked-label">선택된 색상</span>
+                  <strong class="bg-picked-hex" id="bgPickedHex">클릭하여 선택</strong>
+                </div>
+              </div>
+              <button type="button" class="btn-auto-corner" id="bgAutoCornerBtn" title="사진 네 모서리의 배경색을 감지해 자동으로 지웁니다">
+                <i class="fa-solid fa-bolt"></i> 모서리 자동 지우기
+              </button>
+            </div>
+          </div>
+
+          <!-- 3) 정밀 조절 슬라이더 (허용 오차 / 가장자리 부드럽게 / 브러시) -->
+          <div class="bg-tool-section" id="bgColorKeySliders">
+            <div class="bg-slider-item">
+              <div class="bg-slider-top">
+                <label for="bgToleranceRange">허용 오차 (유사도)</label>
+                <span class="bg-slider-val" id="bgToleranceVal">32</span>
+              </div>
+              <input type="range" id="bgToleranceRange" min="1" max="150" value="32" step="1">
+              <span class="bg-slider-tip">높일수록 비슷한 밝기·그림자까지 넓게 지워집니다 (실시간 반영)</span>
+            </div>
+
+            <div class="bg-slider-item">
+              <div class="bg-slider-top">
+                <label for="bgFeatherRange">가장자리 부드럽게 (경계 정리)</label>
+                <span class="bg-slider-val" id="bgFeatherVal">10</span>
+              </div>
+              <input type="range" id="bgFeatherRange" min="0" max="40" value="10" step="1">
+              <span class="bg-slider-tip">누끼 경계의 흰 테두리(계단 현상)를 자연스럽게 다듬습니다</span>
+            </div>
+          </div>
+
+          <div class="bg-tool-section" id="bgBrushSliderWrap" style="display: none;">
+            <div class="bg-slider-item">
+              <div class="bg-slider-top">
+                <label for="bgBrushSizeRange">브러시 크기</label>
+                <span class="bg-slider-val" id="bgBrushSizeVal">24 px</span>
+              </div>
+              <input type="range" id="bgBrushSizeRange" min="4" max="120" value="24" step="2">
+              <span class="bg-slider-tip">캔버스 위를 마우스로 드래그해 미세하게 지우거나 복원하세요</span>
+            </div>
+          </div>
+
+          <!-- 4) 개인 AI 키 (.env) 옵션 섹션 -->
+          <div class="bg-tool-section bg-ai-env-box">
+            <div class="bg-ai-env-header">
+              <span class="bg-section-title" style="margin-bottom: 0;"><i class="fa-solid fa-key" style="color: #f59e0b;"></i> 개인 AI 키 옵션 (.env)</span>
+              <span class="bg-env-pill" id="studioEnvStatusPill">미연결</span>
+            </div>
+            <p class="bg-ai-env-desc">복잡한 인물/배경 사진은 본인 <code>.env</code> API 키를 연결해 AI 원클릭 누끼를 사용할 수 있습니다.</p>
+            <div class="bg-ai-env-btns">
+              <button type="button" class="btn-studio-env-load" id="studioEnvLoadBtn">
+                <i class="fa-solid fa-file-import"></i> .env 적용
+              </button>
+              <button type="button" class="btn-studio-ai-run" id="studioAiRemoveBtn" disabled title=".env 파일에 API 키를 적용하면 활성화됩니다">
+                <i class="fa-solid fa-sparkles"></i> AI 자동 제거
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하단 적용 바 -->
+      <div class="modal-footer bg-studio-footer">
+        <label class="bg-auto-transparent-check">
+          <input type="checkbox" id="bgAutoTransparentCheck" checked>
+          <span>적용 시 여백(Padding)을 <strong>투명(PNG)</strong>으로 자동 전환</span>
+        </label>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn-studio-png-save" id="bgDownloadPngBtn" title="배경 제거된 원본 해상도 그대로 투명 PNG 다운로드">
+            <i class="fa-solid fa-download"></i>
+            <span>투명 PNG 바로 저장</span>
+          </button>
+          <button type="button" class="btn-modal-download" id="bgApplyToJobBtn">
+            <i class="fa-solid fa-check"></i>
+            <span>리사이저에 적용하기</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -485,6 +739,9 @@
 
   <!-- JSZip Library (요구사항 11: 로컬 오프라인 구동) -->
   <script src="libs/jszip.min.js"></script>
+
+  <!-- Background Removal & .env Engine -->
+  <script src="bg-remover.js"></script>
 
   <!-- Application Script -->
   <script src="script.js"></script>

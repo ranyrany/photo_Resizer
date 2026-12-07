@@ -648,8 +648,15 @@ document.addEventListener('DOMContentLoaded', () => {
         file,
         name: file.name,
         originalSize: file.size,
-        settings: currentSettings,
+        settings: {
+          ...currentSettings,
+          ratio: { ...currentSettings.ratio },
+          dimension: { ...currentSettings.dimension },
+          compress: { ...currentSettings.compress }
+        },
         rotation: 0,
+        bgRemovedBlob: null,
+        hasBgRemoved: false,
         originalWidth: 0,
         originalHeight: 0,
         targetWidth: 0,
@@ -711,6 +718,10 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
 
         <div class="file-action-side">
+          <button class="btn-bg-remove-card" id="${job.id}_bgRemoveBtn" title="선택 색상 지우기 / 배경 삭제 스튜디오 열기">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+            <span>배경 지우기</span>
+          </button>
           <button class="btn-rotate-card" id="${job.id}_rotLeftBtn" title="반시계방향 90° 회전">
             <i class="fa-solid fa-rotate-left"></i>
           </button>
@@ -749,6 +760,14 @@ document.addEventListener('DOMContentLoaded', () => {
         openPreviewModal(job);
       }
     });
+
+    // 배경 지우기 스튜디오 버튼 이벤트
+    const bgRemoveBtn = document.getElementById(`${job.id}_bgRemoveBtn`);
+    if (bgRemoveBtn) {
+      bgRemoveBtn.addEventListener('click', () => {
+        openBgStudio(job);
+      });
+    }
 
     // 회전 버튼 이벤트
     const rotLeftBtn = document.getElementById(`${job.id}_rotLeftBtn`);
@@ -830,8 +849,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       updateProgress(15, '원본 이미지 파일 디코딩 중...');
 
-      // 1. Read Image File
-      const img = await loadImageFromFile(job.file);
+      // 1. Read Image File (배경 제거된 결과물이 있으면 이를 소스로 사용)
+      const img = await loadImageFromFile(job.bgRemovedBlob || job.file);
       job.originalWidth = img.naturalWidth || img.width;
       job.originalHeight = img.naturalHeight || img.height;
 
@@ -881,7 +900,15 @@ document.addEventListener('DOMContentLoaded', () => {
           specStr = job.settings.ratio.type;
         }
         const rotLabel = job.rotation > 0 ? ` • ${job.rotation}°` : '';
-        settingsTag.textContent = `${specStr} • ${modeLabel}${rotLabel}`;
+        const bgLabel = job.hasBgRemoved ? ' • 배경 삭제됨' : '';
+        settingsTag.textContent = `${specStr} • ${modeLabel}${rotLabel}${bgLabel}`;
+      }
+
+      const bgRemoveBtn = document.getElementById(`${job.id}_bgRemoveBtn`);
+      if (bgRemoveBtn) {
+        bgRemoveBtn.classList.toggle('applied', !!job.hasBgRemoved);
+        const spanEl = bgRemoveBtn.querySelector('span');
+        if (spanEl) spanEl.textContent = job.hasBgRemoved ? '배경 편집됨' : '배경 지우기';
       }
 
       await sleep(100);
@@ -939,15 +966,17 @@ document.addEventListener('DOMContentLoaded', () => {
       updateProgress(75, '고효율 용량 압축 & 최적화 인코딩 중...');
 
       // 4. Adaptive Compression Engine (목표 용량 제한 or 스마트 화질)
-      const outMime = determineOutputMime(job.name, job.settings);
+      const outMime = determineOutputMime(job.name, job.settings, job.hasBgRemoved);
       const compressResult = await performAdaptiveCompression(canvas, outMime, job.settings.compress);
 
       job.resultBlob = compressResult.blob;
       job.resultSize = compressResult.blob.size;
       job.status = 'completed';
 
-      // 5. Update Thumbnail & Modal Preview
-      job.thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      // 5. Update Thumbnail & Modal Preview (투명 PNG일 때는 투명도 유지)
+      job.thumbnailDataUrl = outMime === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', 0.85);
       if (thumbBox) {
         thumbBox.innerHTML = `<img src="${job.thumbnailDataUrl}" class="file-thumb-img" alt="Thumbnail">`;
       }
@@ -1075,7 +1104,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return { canvasW, canvasH };
   }
 
-  function determineOutputMime(filename, settings) {
+  function determineOutputMime(filename, settings, hasBgRemoved = false) {
+    if (hasBgRemoved && (settings.fitMode !== 'padding' || settings.paddingColor === 'transparent')) {
+      return 'image/png';
+    }
     if (settings.fitMode === 'padding' && settings.paddingColor === 'transparent') {
       return 'image/png';
     }
@@ -1099,16 +1131,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     
     let targetExt = ext;
-    if (job.settings.fitMode === 'padding' && job.settings.paddingColor === 'transparent') {
+    if (
+      (job.settings.fitMode === 'padding' && job.settings.paddingColor === 'transparent') ||
+      (job.hasBgRemoved && (job.settings.fitMode !== 'padding' || job.settings.paddingColor === 'transparent'))
+    ) {
       targetExt = 'png';
     }
 
+    const bgSuffix = job.hasBgRemoved ? '_nobg' : '';
     const rotSuffix = job.rotation > 0 ? `_rot${job.rotation}` : '';
     const compSuffix = job.settings.compress.strategy === 'targetSize' 
       ? `_${job.settings.compress.targetKb}kb` 
       : `_q${Math.round(job.settings.compress.quality * 100)}`;
 
-    return `resized_${baseName}_${specStr}_${job.settings.fitMode}${rotSuffix}${compSuffix}.${targetExt}`;
+    return `resized_${baseName}_${specStr}_${job.settings.fitMode}${bgSuffix}${rotSuffix}${compSuffix}.${targetExt}`;
   }
 
   // ========================================================
@@ -1156,6 +1192,675 @@ document.addEventListener('DOMContentLoaded', () => {
       triggerDownload(activeModalJob.resultBlob, getOutputFilename(activeModalJob));
     }
   });
+
+  const modalOpenBgStudioBtn = document.getElementById('modalOpenBgStudioBtn');
+  if (modalOpenBgStudioBtn) {
+    modalOpenBgStudioBtn.addEventListener('click', () => {
+      const targetJob = activeModalJob;
+      if (targetJob) {
+        closePreviewModal();
+        openBgStudio(targetJob);
+      }
+    });
+  }
+
+  // ========================================================
+  // 12-B. .env File Loader & Personal AI Key Modal Controller
+  // ========================================================
+  const envFileInput = document.getElementById('envFileInput');
+  const headerEnvBtn = document.getElementById('headerEnvBtn');
+  const headerEnvLabel = document.getElementById('headerEnvLabel');
+  const envModal = document.getElementById('envModal');
+  const envModalBackdrop = document.getElementById('envModalBackdrop');
+  const envModalCloseBtn = document.getElementById('envModalCloseBtn');
+  const envStatusBadge = document.getElementById('envStatusBadge');
+  const envCurrentStatusText = document.getElementById('envCurrentStatusText');
+  const envProviderSelectWrap = document.getElementById('envProviderSelectWrap');
+  const envProviderSelect = document.getElementById('envProviderSelect');
+  const btnTriggerEnvUpload = document.getElementById('btnTriggerEnvUpload');
+  const btnClearEnvKey = document.getElementById('btnClearEnvKey');
+  const btnDownloadEnvSample = document.getElementById('btnDownloadEnvSample');
+
+  const studioEnvStatusPill = document.getElementById('studioEnvStatusPill');
+  const studioEnvLoadBtn = document.getElementById('studioEnvLoadBtn');
+  const studioAiRemoveBtn = document.getElementById('studioAiRemoveBtn');
+
+  function openEnvModal() {
+    if (!envModal) return;
+    updateEnvStatusUI();
+    envModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeEnvModal() {
+    if (!envModal) return;
+    envModal.classList.remove('active');
+    if (!bgStudioModal || !bgStudioModal.classList.contains('active')) {
+      document.body.style.overflow = '';
+    }
+  }
+
+  function updateEnvStatusUI() {
+    if (!window.BgRemoverEngine) return;
+    const mgr = window.BgRemoverEngine.EnvKeyManager;
+    const provider = mgr.getActiveProvider();
+    const allProviders = mgr.getAllProviders ? mgr.getAllProviders() : [];
+
+    // Multiple-provider selector inside .env modal
+    if (envProviderSelectWrap && envProviderSelect) {
+      if (allProviders.length > 1) {
+        envProviderSelectWrap.style.display = 'flex';
+        envProviderSelect.innerHTML = allProviders
+          .map(p => `<option value="${p.id}" ${provider && p.id === provider.id ? 'selected' : ''}>${escapeHtml(p.name)} (${escapeHtml(p.envKey)})</option>`)
+          .join('');
+      } else {
+        envProviderSelectWrap.style.display = 'none';
+      }
+    }
+
+    if (provider && provider.supported) {
+      headerEnvBtn?.classList.add('connected');
+      if (headerEnvLabel) headerEnvLabel.textContent = `AI 키 적용 (${provider.name})`;
+      if (envStatusBadge) envStatusBadge.textContent = `✅ ${provider.name} 연결됨`;
+      if (envCurrentStatusText) {
+        const extraNote = allProviders.length > 1 ? ` (총 ${allProviders.length}개 AI 키 감지됨)` : '';
+        envCurrentStatusText.innerHTML = `✅ <strong>${escapeHtml(mgr.fileName)}</strong>에서 <strong>${escapeHtml(provider.name)}</strong> 키(<code>${escapeHtml(provider.envKey)}</code>)가 자동 감지되어 적용되었습니다.${extraNote}`;
+      }
+      if (btnClearEnvKey) btnClearEnvKey.style.display = 'inline-flex';
+      if (studioEnvStatusPill) {
+        studioEnvStatusPill.textContent = `${provider.name} 연결됨`;
+        studioEnvStatusPill.classList.add('connected');
+      }
+      if (studioAiRemoveBtn) {
+        studioAiRemoveBtn.disabled = false;
+        studioAiRemoveBtn.title = `${provider.name} API로 배경을 자동 제거합니다`;
+      }
+    } else if (provider && !provider.supported) {
+      headerEnvBtn?.classList.remove('connected');
+      if (headerEnvLabel) headerEnvLabel.textContent = '.env 키 확인 필요';
+      if (envStatusBadge) envStatusBadge.textContent = '⚠️ 지원 키 없음';
+      if (envCurrentStatusText) {
+        envCurrentStatusText.innerHTML = `⚠️ <strong>${escapeHtml(mgr.fileName)}</strong>에서 키(${escapeHtml(provider.allKeys.join(', '))})를 읽었으나, 유효한 AI API 키 형식을 찾지 못했습니다. (<code>GEMINI_API_KEY</code>, <code>GOOGLE_API_KEY</code>, <code>REMOVE_BG_API_KEY</code>, <code>PHOTOROOM_API_KEY</code>, <code>CLIPDROP_API_KEY</code> 지원)`;
+      }
+      if (btnClearEnvKey) btnClearEnvKey.style.display = 'inline-flex';
+      if (studioEnvStatusPill) {
+        studioEnvStatusPill.textContent = '지원 키 없음';
+        studioEnvStatusPill.classList.remove('connected');
+      }
+      if (studioAiRemoveBtn) studioAiRemoveBtn.disabled = true;
+    } else {
+      headerEnvBtn?.classList.remove('connected');
+      if (headerEnvLabel) headerEnvLabel.textContent = '.env 적용';
+      if (envStatusBadge) envStatusBadge.textContent = '미연결 (무료 컬러키 모드)';
+      if (envCurrentStatusText) {
+        envCurrentStatusText.textContent = '적용된 .env 파일이 없습니다. (AI 없이 마술봉/컬러키로 무료 사용 가능)';
+      }
+      if (btnClearEnvKey) btnClearEnvKey.style.display = 'none';
+      if (studioEnvStatusPill) {
+        studioEnvStatusPill.textContent = '미연결';
+        studioEnvStatusPill.classList.remove('connected');
+      }
+      if (studioAiRemoveBtn) studioAiRemoveBtn.disabled = true;
+    }
+  }
+
+  if (headerEnvBtn) headerEnvBtn.addEventListener('click', openEnvModal);
+  if (envModalCloseBtn) envModalCloseBtn.addEventListener('click', closeEnvModal);
+  if (envModalBackdrop) envModalBackdrop.addEventListener('click', closeEnvModal);
+
+  if (btnTriggerEnvUpload) {
+    btnTriggerEnvUpload.addEventListener('click', () => {
+      if (envFileInput) {
+        envFileInput.value = '';
+        envFileInput.click();
+      }
+    });
+  }
+
+  if (studioEnvLoadBtn) {
+    studioEnvLoadBtn.addEventListener('click', openEnvModal);
+  }
+
+  if (envFileInput) {
+    envFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || !window.BgRemoverEngine) return;
+      try {
+        const text = await file.text();
+        const provider = window.BgRemoverEngine.EnvKeyManager.loadFromText(text, file.name);
+        updateEnvStatusUI();
+        if (provider && provider.supported) {
+          showToast(`🔑 .env 적용 완료! (${provider.name} AI 배경 제거 활성화)`);
+        } else if (provider) {
+          showToast('⚠️ .env 파일을 읽었지만 REMOVE_BG_API_KEY 등 배경 제거용 키를 찾지 못했습니다.');
+        } else {
+          showToast('⚠️ .env 파일에서 유효한 KEY=VALUE 항목을 찾지 못했습니다.');
+        }
+      } catch (err) {
+        showToast('❌ .env 파일을 읽는 중 오류가 발생했습니다.');
+      }
+    });
+  }
+
+  if (btnClearEnvKey) {
+    btnClearEnvKey.addEventListener('click', () => {
+      if (!window.BgRemoverEngine) return;
+      window.BgRemoverEngine.EnvKeyManager.clear();
+      updateEnvStatusUI();
+      showToast('🗑️ 메모리에서 .env API 키를 안전하게 해제했습니다.');
+    });
+  }
+
+  if (envProviderSelect) {
+    envProviderSelect.addEventListener('change', () => {
+      if (!window.BgRemoverEngine) return;
+      window.BgRemoverEngine.EnvKeyManager.setSelectedProvider(envProviderSelect.value);
+      updateEnvStatusUI();
+      const active = window.BgRemoverEngine.EnvKeyManager.getActiveProvider();
+      if (active) showToast(`🔄 AI 배경 제거 엔진을 ${active.name}(으)로 전환했습니다.`);
+    });
+  }
+
+  if (btnDownloadEnvSample) {
+    btnDownloadEnvSample.addEventListener('click', () => {
+      const sampleText = [
+        '# Smart Image Resizer - 개인 AI 배경 제거용 .env 예시 파일',
+        '# 아래 중 보유하신 API 키 1개 이상을 입력한 뒤 파일명을 .env 로 저장해 불러오세요.',
+        '# (Google AIza... 키 등은 변수명이 달라도 자동으로 인식합니다)',
+        '# 불러온 키는 현재 브라우저 메모리에만 보관되며 외부로 저장되지 않습니다.',
+        '',
+        'GEMINI_API_KEY=',
+        '# GOOGLE_API_KEY=',
+        '# REMOVE_BG_API_KEY=',
+        '# PHOTOROOM_API_KEY=',
+        '# CLIPDROP_API_KEY=',
+        '# OPENAI_API_KEY=',
+        ''
+      ].join('\n');
+      const blob = new Blob([sampleText], { type: 'text/plain;charset=utf-8' });
+      triggerDownload(blob, '.env.example');
+    });
+  }
+
+  // ========================================================
+  // 12-C. Background Removal Studio Controller (No-AI Color Key + Optional AI)
+  // ========================================================
+  const bgStudioModal = document.getElementById('bgStudioModal');
+  const bgStudioBackdrop = document.getElementById('bgStudioBackdrop');
+  const bgStudioCloseBtn = document.getElementById('bgStudioCloseBtn');
+  const bgStudioFileName = document.getElementById('bgStudioFileName');
+  const bgStudioResBadge = document.getElementById('bgStudioResBadge');
+  const bgCanvasViewport = document.getElementById('bgCanvasViewport');
+  const bgStudioCanvas = document.getElementById('bgStudioCanvas');
+  const bgCanvasLoading = document.getElementById('bgCanvasLoading');
+  const bgCanvasLoadingText = document.getElementById('bgCanvasLoadingText');
+  const bgHintText = document.getElementById('bgHintText');
+
+  const bgBgChips = document.querySelectorAll('.bg-bg-chip');
+  const bgToolBtns = document.querySelectorAll('.bg-tool-btn');
+  const bgCompareBtn = document.getElementById('bgCompareBtn');
+  const bgUndoBtn = document.getElementById('bgUndoBtn');
+  const bgResetBtn = document.getElementById('bgResetBtn');
+  const bgAutoCornerBtn = document.getElementById('bgAutoCornerBtn');
+
+  const bgPickedSwatch = document.getElementById('bgPickedSwatch');
+  const bgPickedHex = document.getElementById('bgPickedHex');
+  const bgColorKeySliders = document.getElementById('bgColorKeySliders');
+  const bgBrushSliderWrap = document.getElementById('bgBrushSliderWrap');
+  const bgToleranceRange = document.getElementById('bgToleranceRange');
+  const bgToleranceVal = document.getElementById('bgToleranceVal');
+  const bgFeatherRange = document.getElementById('bgFeatherRange');
+  const bgFeatherVal = document.getElementById('bgFeatherVal');
+  const bgBrushSizeRange = document.getElementById('bgBrushSizeRange');
+  const bgBrushSizeVal = document.getElementById('bgBrushSizeVal');
+
+  const bgAutoTransparentCheck = document.getElementById('bgAutoTransparentCheck');
+  const bgDownloadPngBtn = document.getElementById('bgDownloadPngBtn');
+  const bgApplyToJobBtn = document.getElementById('bgApplyToJobBtn');
+
+  const studioState = {
+    job: null,
+    ctx: null,
+    origImageData: null,
+    workImageData: null,
+    undoStack: [],
+    tool: 'wand', // 'wand' | 'colorkey' | 'erase' | 'restore'
+    tolerance: 32,
+    feather: 10,
+    brushSize: 24,
+    lastActionBase: null,
+    lastAction: null, // { type: 'wand'|'colorkey'|'autocorner', x, y, rgb }
+    isDrawing: false,
+    lastBrushPt: null
+  };
+
+  function cloneImageData(imgData) {
+    return new ImageData(new Uint8ClampedArray(imgData.data), imgData.width, imgData.height);
+  }
+
+  function pushUndoState(snapshot) {
+    studioState.undoStack.push(cloneImageData(snapshot));
+    if (studioState.undoStack.length > 15) {
+      studioState.undoStack.shift();
+    }
+    if (bgUndoBtn) bgUndoBtn.disabled = studioState.undoStack.length === 0;
+  }
+
+  function renderStudioCanvas(dataToDraw = studioState.workImageData) {
+    if (!studioState.ctx || !dataToDraw) return;
+    studioState.ctx.putImageData(dataToDraw, 0, 0);
+  }
+
+  function setStudioLoading(show, msg = '처리 중...') {
+    if (!bgCanvasLoading) return;
+    bgCanvasLoading.style.display = show ? 'flex' : 'none';
+    if (bgCanvasLoadingText) bgCanvasLoadingText.textContent = msg;
+  }
+
+  function updatePickedColorDisplay(rgb) {
+    if (!rgb || !window.BgRemoverEngine) return;
+    const hex = window.BgRemoverEngine.rgbToHex(rgb[0], rgb[1], rgb[2]);
+    if (bgPickedSwatch) bgPickedSwatch.style.background = hex;
+    if (bgPickedHex) bgPickedHex.textContent = hex;
+  }
+
+  function updateStudioToolUI() {
+    bgToolBtns.forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tool === studioState.tool);
+    });
+    const isBrush = studioState.tool === 'erase' || studioState.tool === 'restore';
+    if (bgColorKeySliders) bgColorKeySliders.style.display = isBrush ? 'none' : 'block';
+    if (bgBrushSliderWrap) bgBrushSliderWrap.style.display = isBrush ? 'block' : 'none';
+
+    if (bgHintText) {
+      if (studioState.tool === 'wand') {
+        bgHintText.textContent = '🪄 마술봉: 클릭한 위치와 이어진 배경만 투명하게 지웁니다. (로고 안쪽 글자 보호)';
+      } else if (studioState.tool === 'colorkey') {
+        bgHintText.textContent = '🎯 컬러키: 클릭한 색상과 비슷한 부분을 이미지 전체에서 한꺼번에 지웁니다.';
+      } else if (studioState.tool === 'erase') {
+        bgHintText.textContent = '🧹 지우개: 마우스로 드래그해 남은 미세 잡티를 직접 지워주세요.';
+      } else {
+        bgHintText.textContent = '🖌️ 복원 브러시: 지워진 영역을 마우스로 드래그하면 원본 픽셀이 되살아납니다.';
+      }
+    }
+  }
+
+  async function openBgStudio(job) {
+    if (!bgStudioModal || !bgStudioCanvas || !window.BgRemoverEngine) return;
+
+    studioState.job = job;
+    studioState.undoStack = [];
+    studioState.lastAction = null;
+    studioState.lastActionBase = null;
+    studioState.isDrawing = false;
+    if (bgUndoBtn) bgUndoBtn.disabled = true;
+
+    if (bgStudioFileName) bgStudioFileName.textContent = `${job.name} — 배경 삭제`;
+    bgStudioModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+    updateEnvStatusUI();
+    updateStudioToolUI();
+    setStudioLoading(true, '원본 이미지 불러오는 중...');
+
+    try {
+      const origImg = await loadImageFromFile(job.file);
+      const w = origImg.naturalWidth || origImg.width;
+      const h = origImg.naturalHeight || origImg.height;
+
+      bgStudioCanvas.width = w;
+      bgStudioCanvas.height = h;
+      studioState.ctx = bgStudioCanvas.getContext('2d', { willReadFrequently: true });
+      studioState.ctx.clearRect(0, 0, w, h);
+      studioState.ctx.drawImage(origImg, 0, 0, w, h);
+      studioState.origImageData = studioState.ctx.getImageData(0, 0, w, h);
+
+      if (job.bgRemovedBlob) {
+        const editedImg = await loadImageFromFile(job.bgRemovedBlob);
+        studioState.ctx.clearRect(0, 0, w, h);
+        studioState.ctx.drawImage(editedImg, 0, 0, w, h);
+        studioState.workImageData = studioState.ctx.getImageData(0, 0, w, h);
+      } else {
+        studioState.workImageData = cloneImageData(studioState.origImageData);
+      }
+
+      if (bgStudioResBadge) bgStudioResBadge.textContent = `${w} × ${h} px`;
+      if (bgPickedSwatch) {
+        bgPickedSwatch.style.background = 'repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%) 50% / 8px 8px';
+      }
+      if (bgPickedHex) bgPickedHex.textContent = '클릭하여 선택';
+
+      renderStudioCanvas();
+    } catch (err) {
+      console.error('BG Studio load error:', err);
+      showToast('❌ 이미지를 스튜디오에 불러오지 못했습니다.');
+      closeBgStudio();
+    } finally {
+      setStudioLoading(false);
+    }
+  }
+
+  function closeBgStudio() {
+    if (!bgStudioModal) return;
+    bgStudioModal.classList.remove('active');
+    document.body.style.overflow = '';
+    studioState.job = null;
+    studioState.isDrawing = false;
+  }
+
+  function getCanvasCoords(e) {
+    const rect = bgStudioCanvas.getBoundingClientRect();
+    const scaleX = bgStudioCanvas.width / rect.width;
+    const scaleY = bgStudioCanvas.height / rect.height;
+    return {
+      x: Math.max(0, Math.min(bgStudioCanvas.width - 1, (e.clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.min(bgStudioCanvas.height - 1, (e.clientY - rect.top) * scaleY)),
+      scale: (scaleX + scaleY) * 0.5
+    };
+  }
+
+  function reapplyLastColorAction() {
+    if (!studioState.lastAction || !studioState.lastActionBase || !window.BgRemoverEngine) return;
+    const eng = window.BgRemoverEngine;
+    const working = cloneImageData(studioState.lastActionBase);
+    const act = studioState.lastAction;
+
+    if (act.type === 'wand') {
+      eng.applyMagicWand(working, act.x, act.y, studioState.tolerance, studioState.feather);
+    } else if (act.type === 'colorkey') {
+      eng.applyGlobalColorKey(working, act.rgb, studioState.tolerance, studioState.feather);
+    } else if (act.type === 'autocorner') {
+      eng.applyAutoCornerRemoval(working, studioState.tolerance, studioState.feather);
+    }
+
+    studioState.workImageData = working;
+    renderStudioCanvas();
+  }
+
+  if (bgStudioCloseBtn) bgStudioCloseBtn.addEventListener('click', closeBgStudio);
+  if (bgStudioBackdrop) bgStudioBackdrop.addEventListener('click', closeBgStudio);
+
+  // Preview background switcher
+  bgBgChips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      bgBgChips.forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      if (bgCanvasViewport) {
+        bgCanvasViewport.className = `bg-canvas-viewport bg-mode-${chip.dataset.bg}`;
+      }
+    });
+  });
+
+  // Tool mode buttons
+  bgToolBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      studioState.tool = btn.dataset.tool;
+      updateStudioToolUI();
+    });
+  });
+
+  // Tolerance & Feather sliders (real-time preview on last color click!)
+  if (bgToleranceRange) {
+    bgToleranceRange.addEventListener('input', () => {
+      studioState.tolerance = parseInt(bgToleranceRange.value, 10);
+      if (bgToleranceVal) bgToleranceVal.textContent = studioState.tolerance;
+      reapplyLastColorAction();
+    });
+  }
+
+  if (bgFeatherRange) {
+    bgFeatherRange.addEventListener('input', () => {
+      studioState.feather = parseInt(bgFeatherRange.value, 10);
+      if (bgFeatherVal) bgFeatherVal.textContent = studioState.feather;
+      reapplyLastColorAction();
+    });
+  }
+
+  if (bgBrushSizeRange) {
+    bgBrushSizeRange.addEventListener('input', () => {
+      studioState.brushSize = parseInt(bgBrushSizeRange.value, 10);
+      if (bgBrushSizeVal) bgBrushSizeVal.textContent = `${studioState.brushSize} px`;
+    });
+  }
+
+  // Canvas pointer interactions
+  if (bgStudioCanvas) {
+    bgStudioCanvas.addEventListener('pointerdown', (e) => {
+      if (!studioState.workImageData || !window.BgRemoverEngine) return;
+      const eng = window.BgRemoverEngine;
+      const pt = getCanvasCoords(e);
+
+      if (studioState.tool === 'wand' || studioState.tool === 'colorkey') {
+        const ix = Math.floor(pt.x);
+        const iy = Math.floor(pt.y);
+        const idx = (iy * studioState.workImageData.width + ix) * 4;
+        const rgb = [
+          studioState.workImageData.data[idx],
+          studioState.workImageData.data[idx + 1],
+          studioState.workImageData.data[idx + 2]
+        ];
+        const alpha = studioState.workImageData.data[idx + 3];
+        if (alpha === 0) {
+          showToast('ℹ️ 이미 투명하게 지워진 영역입니다.');
+          return;
+        }
+
+        // Save snapshot for undo and real-time slider tuning
+        pushUndoState(studioState.workImageData);
+        studioState.lastActionBase = cloneImageData(studioState.workImageData);
+        studioState.lastAction = {
+          type: studioState.tool,
+          x: ix,
+          y: iy,
+          rgb
+        };
+        updatePickedColorDisplay(rgb);
+
+        if (studioState.tool === 'wand') {
+          eng.applyMagicWand(studioState.workImageData, ix, iy, studioState.tolerance, studioState.feather);
+        } else {
+          eng.applyGlobalColorKey(studioState.workImageData, rgb, studioState.tolerance, studioState.feather);
+        }
+        renderStudioCanvas();
+      } else {
+        // Brush erase / restore
+        bgStudioCanvas.setPointerCapture(e.pointerId);
+        pushUndoState(studioState.workImageData);
+        studioState.lastAction = null;
+        studioState.lastActionBase = null;
+        studioState.isDrawing = true;
+        studioState.lastBrushPt = pt;
+        const radius = Math.max(2, (studioState.brushSize * 0.5) * pt.scale);
+        eng.applyBrushStroke(
+          studioState.workImageData,
+          studioState.origImageData,
+          pt.x, pt.y, pt.x, pt.y,
+          radius,
+          studioState.tool
+        );
+        renderStudioCanvas();
+      }
+    });
+
+    bgStudioCanvas.addEventListener('pointermove', (e) => {
+      if (!studioState.isDrawing || !studioState.workImageData || !window.BgRemoverEngine) return;
+      const pt = getCanvasCoords(e);
+      const prev = studioState.lastBrushPt || pt;
+      const radius = Math.max(2, (studioState.brushSize * 0.5) * pt.scale);
+      window.BgRemoverEngine.applyBrushStroke(
+        studioState.workImageData,
+        studioState.origImageData,
+        prev.x, prev.y, pt.x, pt.y,
+        radius,
+        studioState.tool
+      );
+      studioState.lastBrushPt = pt;
+      renderStudioCanvas();
+    });
+
+    const stopBrush = () => {
+      studioState.isDrawing = false;
+      studioState.lastBrushPt = null;
+    };
+    bgStudioCanvas.addEventListener('pointerup', stopBrush);
+    bgStudioCanvas.addEventListener('pointercancel', stopBrush);
+  }
+
+  // One-click Auto Corner Background Removal
+  if (bgAutoCornerBtn) {
+    bgAutoCornerBtn.addEventListener('click', () => {
+      if (!studioState.workImageData || !window.BgRemoverEngine) return;
+      pushUndoState(studioState.workImageData);
+      studioState.lastActionBase = cloneImageData(studioState.workImageData);
+      studioState.lastAction = { type: 'autocorner' };
+
+      const res = window.BgRemoverEngine.applyAutoCornerRemoval(
+        studioState.workImageData,
+        studioState.tolerance,
+        studioState.feather
+      );
+      updatePickedColorDisplay(res.targetRgb);
+      renderStudioCanvas();
+      showToast('⚡ 모서리 배경을 자동으로 지웠습니다! 슬라이더로 미세 조절할 수 있어요.');
+    });
+  }
+
+  // Hold to compare original
+  if (bgCompareBtn) {
+    const showOrig = () => {
+      if (studioState.origImageData) renderStudioCanvas(studioState.origImageData);
+    };
+    const showWork = () => {
+      if (studioState.workImageData) renderStudioCanvas(studioState.workImageData);
+    };
+    bgCompareBtn.addEventListener('pointerdown', showOrig);
+    bgCompareBtn.addEventListener('pointerup', showWork);
+    bgCompareBtn.addEventListener('pointerleave', showWork);
+  }
+
+  // Undo & Reset
+  function performStudioUndo() {
+    if (studioState.undoStack.length === 0) return;
+    studioState.workImageData = studioState.undoStack.pop();
+    studioState.lastAction = null;
+    studioState.lastActionBase = null;
+    renderStudioCanvas();
+    if (bgUndoBtn) bgUndoBtn.disabled = studioState.undoStack.length === 0;
+  }
+
+  if (bgUndoBtn) bgUndoBtn.addEventListener('click', performStudioUndo);
+
+  if (bgResetBtn) {
+    bgResetBtn.addEventListener('click', () => {
+      if (!studioState.origImageData) return;
+      pushUndoState(studioState.workImageData);
+      studioState.workImageData = cloneImageData(studioState.origImageData);
+      studioState.lastAction = null;
+      studioState.lastActionBase = null;
+      renderStudioCanvas();
+      showToast('🔄 원본 이미지 상태로 초기화되었습니다.');
+    });
+  }
+
+  // Keyboard shortcuts for Studio & .env Modal
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (envModal && envModal.classList.contains('active')) {
+        closeEnvModal();
+        return;
+      }
+      if (bgStudioModal && bgStudioModal.classList.contains('active')) {
+        closeBgStudio();
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (bgStudioModal && bgStudioModal.classList.contains('active')) {
+        e.preventDefault();
+        performStudioUndo();
+      }
+    }
+  });
+
+  // Optional AI Auto Remove using user's .env key
+  if (studioAiRemoveBtn) {
+    studioAiRemoveBtn.addEventListener('click', async () => {
+      if (!studioState.job || !window.BgRemoverEngine) return;
+      const mgr = window.BgRemoverEngine.EnvKeyManager;
+      const provider = mgr.getActiveProvider();
+      if (!provider || !provider.supported) {
+        openEnvModal();
+        return;
+      }
+
+      setStudioLoading(true, `${provider.name} AI로 배경을 정밀 제거 중...`);
+      try {
+        const result = await mgr.removeBackgroundWithAI(studioState.job.file, (msg) => {
+          setStudioLoading(true, msg);
+        });
+        const aiImg = await loadImageFromFile(result.blob);
+
+        pushUndoState(studioState.workImageData);
+        studioState.lastAction = null;
+        studioState.lastActionBase = null;
+
+        studioState.ctx.clearRect(0, 0, bgStudioCanvas.width, bgStudioCanvas.height);
+        studioState.ctx.drawImage(aiImg, 0, 0, bgStudioCanvas.width, bgStudioCanvas.height);
+        studioState.workImageData = studioState.ctx.getImageData(0, 0, bgStudioCanvas.width, bgStudioCanvas.height);
+
+        showToast(`✨ ${result.providerName} AI 배경 제거 완료! 지우개/복원 브러시로 추가 보정도 가능합니다.`);
+      } catch (err) {
+        console.error('AI BG removal error:', err);
+        showToast(`❌ ${err.message || 'AI 배경 제거에 실패했습니다.'}`);
+      } finally {
+        setStudioLoading(false);
+      }
+    });
+  }
+
+  // Save direct lossless transparent PNG
+  if (bgDownloadPngBtn) {
+    bgDownloadPngBtn.addEventListener('click', async () => {
+      if (!studioState.job || !bgStudioCanvas) return;
+      renderStudioCanvas();
+      const blob = await new Promise(res => bgStudioCanvas.toBlob(res, 'image/png'));
+      if (blob) {
+        const baseName = studioState.job.name.substring(0, studioState.job.name.lastIndexOf('.')) || studioState.job.name;
+        triggerDownload(blob, `nobg_${baseName}.png`);
+      }
+    });
+  }
+
+  // Apply background-removed image back into Resizer Job
+  if (bgApplyToJobBtn) {
+    bgApplyToJobBtn.addEventListener('click', async () => {
+      const targetJob = studioState.job;
+      if (!targetJob || !bgStudioCanvas) return;
+
+      renderStudioCanvas();
+      const pngBlob = await new Promise(res => bgStudioCanvas.toBlob(res, 'image/png'));
+      if (!pngBlob) {
+        showToast('❌ 편집 결과를 저장하지 못했습니다.');
+        return;
+      }
+
+      targetJob.bgRemovedBlob = pngBlob;
+      targetJob.hasBgRemoved = true;
+
+      // Auto-switch padding to transparent PNG if checked
+      if (bgAutoTransparentCheck && bgAutoTransparentCheck.checked) {
+        if (targetJob.settings.fitMode === 'padding') {
+          targetJob.settings.paddingColor = 'transparent';
+        }
+      }
+
+      closeBgStudio();
+      await processImageResize(targetJob);
+      showToast(`🪄 "${targetJob.name}" 배경 삭제가 리사이저에 적용되었습니다!`);
+    });
+  }
+
+  // Initialize .env UI state
+  updateEnvStatusUI();
 
   // ========================================================
   // 13. Batch ZIP Download (요구사항 11)
