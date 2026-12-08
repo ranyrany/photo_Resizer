@@ -19,8 +19,9 @@
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
-  <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=1.1">
+  <!-- Stylesheets (Modular Architecture) -->
+  <link rel="stylesheet" href="css/main.css?v=1.2">
+  <link rel="stylesheet" href="css/studio.css?v=1.2">
 </head>
 <body>
 
@@ -740,10 +741,12 @@ GEMINI_API_KEY=AIza...        # Google AI Studio (Gemini) 키
   <!-- JSZip Library (요구사항 11: 로컬 오프라인 구동) -->
   <script src="libs/jszip.min.js"></script>
 
-  <!-- Background Removal & .env Engine -->
-  <script src="bg-remover.js?v=1.1"></script>
-
-  <!-- Application Script -->
-  <script src="script.js?v=1.1"></script>
+  <!-- Modular Application Scripts (file:// & GitHub Pages Compatible) -->
+  <script src="js/utils.js?v=1.2"></script>
+  <script src="js/resize-engine.js?v=1.2"></script>
+  <script src="js/bg-engine.js?v=1.2"></script>
+  <script src="js/env-ai.js?v=1.2"></script>
+  <script src="js/bg-studio.js?v=1.2"></script>
+  <script src="js/app.js?v=1.2"></script>
 </body>
 </html>
